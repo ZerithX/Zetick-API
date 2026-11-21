@@ -1,0 +1,2 @@
+# Keep LF everywhere (Biome, shell commands in Dockerfile/nginx.conf, Linux CI).
+* text=auto eol=lf
