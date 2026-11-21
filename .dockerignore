@@ -1,0 +1,14 @@
+node_modules
+.git
+.github
+.env
+.env.*
+tests
+coverage
+*.md
+*.log
+bunfig.toml
+biome.json
+drizzle.config.ts
+docker-compose.yml
+Dockerfile

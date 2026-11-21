@@ -1,0 +1,87 @@
+# Run:  cp .env.example .env  &&  docker compose up --build
+#
+#   client ──► nginx :${HTTP_PORT} ──► api × ${API_REPLICAS} ──► db (PostgreSQL 18)
+#                 /api/*                (no host port)            (127.0.0.1:${DB_PORT} only)
+#
+# `migrate` runs once (schema migrations + organizer seed) before any API replica starts.
+#
+# No credentials or settings are hard-coded here: every value comes from .env (or the shell).
+# `${VAR:?}` makes compose stop with a clear message if a value is missing, instead of
+# starting with an empty password.
+
+x-api-env: &api-env
+  DATABASE_URL: postgres://${POSTGRES_USER:?set in .env}:${POSTGRES_PASSWORD:?set in .env}@db:5432/${POSTGRES_DB:?set in .env}
+  JWT_SECRET: ${JWT_SECRET:?set in .env}
+  JWT_EXPIRES_IN_SECONDS: ${JWT_EXPIRES_IN_SECONDS:?set in .env}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set in .env}
+  ORGANIZER_EMAIL: ${ORGANIZER_EMAIL:?set in .env}
+  ORGANIZER_PASSWORD: ${ORGANIZER_PASSWORD:?set in .env}
+  ORGANIZER_NAME: ${ORGANIZER_NAME:?set in .env}
+  ORDER_HOLD_MINUTES: ${ORDER_HOLD_MINUTES:?set in .env}
+  SWEEPER_INTERVAL_MS: ${SWEEPER_INTERVAL_MS:?set in .env}
+  # Used only by scripts/pay.ts and scripts/loadtest.ts when run via `docker compose exec api ...`,
+  # so they go through the gateway like a real client / payment provider would.
+  API_URL: http://nginx/api
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+    ports:
+      # Bound to localhost only: reachable by `bun test` on this machine, not from the network.
+      - "127.0.0.1:${DB_PORT:?set in .env}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      # $$ = evaluated inside the container, from the variables set above.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    build: .
+    image: ticket-api:local
+    environment: *api-env
+    command: ["sh", "-c", "bun src/db/migrate.ts && bun src/db/seed.ts"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    image: ticket-api:local
+    environment: *api-env
+    # No `ports`: replicas are only reachable through nginx on the internal network.
+    deploy:
+      replicas: ${API_REPLICAS:?set in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.31.8-alpine
+    ports:
+      - "${HTTP_PORT:?set in .env}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
