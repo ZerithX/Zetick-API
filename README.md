@@ -1,4 +1,4 @@
-# Ticket — backend tiket event dengan kuota terbatas
+# Zetick - Ticketing Backend
 
 Backend penjualan tiket event kecil: kuota terbatas, banyak pembeli di menit yang sama,
 pembayaran disimulasikan. Fokus utamanya **kebenaran di bawah konkurensi**: kuota tidak
